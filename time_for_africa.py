@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 import requests
 
 # ==========================================
-# IT'S TIME FOR AFRICA - FAMILY DEAL SNIPER
+# IT'S TIME FOR AFRICA - MAURITIUS & SEYCHELLES
 # ==========================================
 SERPAPI_KEY = os.environ.get("SERPAPI_KEY")
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN")
@@ -13,38 +13,31 @@ TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID")
 
 ORIGIN = "BLR"
 
-# Target African Gateways
+# Priority Island Gateways Only
 AFRICA_AIRPORTS = {
     "MRU": "Mauritius",
     "SEZ": "Seychelles (Mahé)",
-    "CPT": "Cape Town, South Africa",
-    "JRO": "Kilimanjaro, Tanzania (Safari)",
-    "ZNZ": "Zanzibar, Tanzania (Beach)",
 }
 
 # Family passenger count (2 Adults + 1 Child)
 ADULTS = 2
 CHILDREN = 1
 
-# "1" = Economy, "2" = Premium Economy (Add "3": "Business" if on a high-volume API plan)
+# Economy only -> Keeps total usage at ~240 searches/month (100% Free Tier)
 CABIN_CLASSES = {
     "1": "Economy",
-    "2": "Premium Economy",
 }
 
 # Hard Family Total Price Ceilings (INR for 2 Adults + 1 Child)
-# Triggers an alert if a fare drops under these targets OR beats typical price by >= 25%
+# Alerts if total family fare is <= ₹1,25,000 (~₹41.6k/person) OR >= 25% below typical
 ECONOMY_CEILINGS = {
-    "MRU": 125000,   # ~₹41.5k per person round-trip
-    "SEZ": 125000,   # ~₹41.5k per person round-trip
-    "JRO": 145000,   # ~₹48k per person round-trip
-    "ZNZ": 145000,   # ~₹48k per person round-trip
-    "CPT": 195000,   # ~₹65k per person round-trip
+    "MRU": 125000,
+    "SEZ": 125000,
 }
 
 NORMAL_DEAL_PCT = 25          # >= 25% below Google's typical family range
 MISTAKE_FARE_PCT = 50         # >= 50% off -> Urgent Mistake Fare banner
-TRIP_LENGTH_DAYS = 9          # Ideal 9-day family holiday window
+TRIP_LENGTH_DAYS = 8          # Ideal 8-day island holiday
 MAX_LAYOVER_MINUTES = 300     # Max 5-hour layover, no overnight airport stays
 
 DB_PATH = "africa_history.db"
@@ -71,15 +64,14 @@ def init_db():
 
 
 # ==========================================
-# ROLLING 9-DAY FAMILY WINDOWS (NEXT 7 MONTHS)
+# 2 HIGH-VALUE WINDOWS (NEXT 2–4 MONTHS)
 # ==========================================
 def generate_family_windows():
-    """Generates bi-weekly 9-day windows (Tue/Wed departures) over the next 7 months."""
+    """Generates 2 rolling 8-day family windows (Tue/Wed departures) -> 4 searches per run."""
     windows = []
     today = datetime.utcnow().date()
-    for days_ahead in range(35, 211, 30):
+    for days_ahead in (45, 105):
         out_date = today + timedelta(days=days_ahead)
-        # Shift to Tuesday/Wednesday where international promos & error fares load
         while out_date.weekday() not in (1, 2):
             out_date += timedelta(days=1)
         ret_date = out_date + timedelta(days=TRIP_LENGTH_DAYS)
@@ -91,9 +83,8 @@ def generate_family_windows():
 # GOOGLE FLIGHTS DEEP LINK & TELEGRAM DISPATCH
 # ==========================================
 def build_google_flights_url(dest: str, out_date: str, ret_date: str, cabin_name: str) -> str:
-    cabin_txt = f" in {cabin_name}" if cabin_name != "Economy" else ""
     pax_txt = f" for {ADULTS} adults and {CHILDREN} child" if CHILDREN else f" for {ADULTS} adults"
-    query = f"Flights from {ORIGIN} to {dest} on {out_date} return {ret_date}{cabin_txt}{pax_txt}"
+    query = f"Flights from {ORIGIN} to {dest} on {out_date} return {ret_date}{pax_txt}"
     return f"https://www.google.com/travel/flights?q={urllib.parse.quote(query)}&curr=INR&hl=en"
 
 
@@ -117,7 +108,7 @@ def send_telegram(message: str):
 # FAMILY TRANSIT & ITINERARY VALIDATOR
 # ==========================================
 def validate_family_itinerary(option: dict):
-    """Ensures max 1 stop, layover <= 5 hrs, no overnight layover, and flags transit hubs."""
+    """Ensures max 1 stop, layover <= 5 hrs, no overnight layover."""
     flights = option.get("flights", [])
     if not flights or len(flights) > 2:
         return False, ""
@@ -149,7 +140,7 @@ def run_africa_scanner():
     conn = init_db()
     windows = generate_family_windows()
     total_pax = ADULTS + CHILDREN
-    print(f"[{datetime.utcnow()}] It's time for Africa scanning {len(windows)} windows for {total_pax} passengers...")
+    print(f"[{datetime.utcnow()}] Scanning MRU & SEZ across {len(windows)} windows for {total_pax} passengers...")
 
     for dest_code, dest_label in AFRICA_AIRPORTS.items():
         for out_date, ret_date in windows:
@@ -183,8 +174,7 @@ def run_africa_scanner():
                     continue
 
                 typical_low = typical_range[0] if typical_range else 0
-                base_ceiling = ECONOMY_CEILINGS.get(dest_code, 150000)
-                ceiling = base_ceiling if cabin_code == "1" else int(base_ceiling * 1.75)
+                ceiling = ECONOMY_CEILINGS.get(dest_code, 125000)
 
                 for option in candidates:
                     is_valid, stop_info = validate_family_itinerary(option)
@@ -215,18 +205,18 @@ def run_africa_scanner():
                     per_person_est = round(total_price / total_pax)
                     booking_url = build_google_flights_url(dest_code, out_date, ret_date, cabin_name)
 
-                    is_mistake = discount_pct >= MISTAKE_FARE_PCT or total_price <= (ceiling * 0.72)
+                    is_mistake = discount_pct >= MISTAKE_FARE_PCT or total_price <= 95000
                     header = (
                         "🚨 *IT'S TIME FOR AFRICA — MISTAKE FARE* 🚨"
                         if is_mistake
-                        else "🌍 *IT'S TIME FOR AFRICA — AMAZING DEAL*"
+                        else "🏝️ *IT'S TIME FOR AFRICA — ISLAND DEAL*"
                     )
-                    tag = f"{discount_pct}% OFF" if discount_pct >= NORMAL_DEAL_PCT else "BELOW TARGET PRICE"
+                    tag = f"{discount_pct}% OFF" if discount_pct >= NORMAL_DEAL_PCT else "BELOW ₹1.25L TARGET"
                     typical_txt = f" _(Typical Family: ₹{typical_low:,}+)_" if typical_low else ""
 
                     msg = (
                         f"{header}\n"
-                        f"*{ORIGIN} → {dest_label}* | *{cabin_name}* ({tag})\n\n"
+                        f"*{ORIGIN} → {dest_label}* ({tag})\n\n"
                         f"👨‍👩‍👧 *Family Total ({ADULTS}A + {CHILDREN}C):* ₹{total_price:,}\n"
                         f"👤 *Per Person Avg:* ~₹{per_person_est:,}{typical_txt}\n"
                         f"📅 *Dates ({TRIP_LENGTH_DAYS} Days):* {out_date} → {ret_date}\n"
