@@ -1,0 +1,41 @@
+name: It's time for Africa
+
+on:
+  schedule:
+    # Runs twice a day: 9:30 AM IST (04:00 UTC) and 9:30 PM IST (16:00 UTC)
+    - cron: "0 4,16 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  scan-africa:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run It's time for Africa Scanner
+        env:
+          SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python time_for_africa.py
+
+      - name: Save Africa alert history
+        run: |
+          git config --local user.email "africa-bot@personal.local"
+          git config --local user.name "It's time for Africa Bot"
+          git add africa_history.db
+          git diff --staged --quiet || git commit -m "chore: update Africa alert history"
+          git push
